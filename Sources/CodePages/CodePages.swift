@@ -69,7 +69,7 @@ public enum CodePages {
     /// The Windows code page of a MIME charset, such as 1250 for `"windows-1250"` or 28592 for `"iso-8859-2"`, or nil if
     /// it has none known here. `us-ascii` and `iso-8859-1` give 1252, as ``decode(_:charset:)`` reads them.
     public static func codePage(charset: String) -> UInt32? {
-        return Charsets.codePages[Charsets.normalize(charset)]
+        return Charsets.codePages[charset] ?? Charsets.codePages[Charsets.normalize(charset)]
     }
 
     /// Decodes bytes in a Windows code page, never failing: if there's no code page, it isn't one this can decode, or
@@ -115,6 +115,18 @@ public enum CodePages {
     }
 
     private static func decode(_ bytes: UnsafeBufferPointer<UInt8>, codePage: UInt32) -> String? {
+        // Most text in email and messages is ASCII, which every code page but these decodes as itself.
+        if isASCII(bytes) {
+            switch codePage {
+            case 65000, 1200, 1201, 12000, 12001:
+                break // UTF-7 and UTF-16 and UTF-32
+            case 50220, 50221, 50222, 50225:
+                break // ISO-2022, whose ESC, SO and SI bytes switch character sets
+            default:
+                return isSupported(codePage: codePage) ? String(decoding: bytes, as: UTF8.self) : nil
+            }
+        }
+
         if let singleByte = SingleByte.codePages[codePage] {
             return singleByte.decode(bytes)
         }
@@ -129,11 +141,36 @@ public enum CodePages {
     }
 
     private static func decode(_ bytes: UnsafeBufferPointer<UInt8>, charset: String) -> String? {
+        if let codePage = Charsets.codePages[charset] {
+            return decode(bytes, codePage: codePage)
+        }
         let name = Charsets.normalize(charset)
         if let codePage = Charsets.codePages[name] {
             return decode(bytes, codePage: codePage)
         }
         return UnicodeCodePage(unmarked: name)?.decode(bytes)
+    }
+
+    /// Whether every byte is below 0x80, checked eight at a time.
+    private static func isASCII(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        guard let base = bytes.baseAddress else {
+            return true
+        }
+        let raw = UnsafeRawPointer(base)
+        var offset = 0
+        while offset + 8 <= bytes.count {
+            if raw.loadUnaligned(fromByteOffset: offset, as: UInt64.self) & 0x8080_8080_8080_8080 != 0 {
+                return false
+            }
+            offset += 8
+        }
+        while offset < bytes.count {
+            if bytes[offset] >= 0x80 {
+                return false
+            }
+            offset += 1
+        }
+        return true
     }
 
     private static func unicodeCodePage(charset name: String) -> UnicodeCodePage? {

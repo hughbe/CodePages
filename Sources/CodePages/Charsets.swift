@@ -79,24 +79,35 @@ internal enum Charsets {
 
     /// Lowercased and trimmed, without an RFC 2231 language suffix ("utf-8*en") or quotes.
     static func normalize(_ charset: String) -> String {
-        var name = trimmed(Substring(charset.lowercased()))
-        if let star = name.firstIndex(of: "*") {
-            name = trimmed(name[..<star])
+        // Charset names are ASCII, so they're lowercased byte by byte. A name with anything else is lowercased by Unicode's
+        // rules first, though it matches no charset.
+        var bytes = Array(charset.utf8.allSatisfy { $0 < 0x80 } ? charset.utf8 : charset.lowercased().utf8)
+        for index in bytes.indices where bytes[index] >= 0x41 && bytes[index] <= 0x5A {
+            bytes[index] |= 0x20
         }
-        if name.count >= 2, name.hasPrefix("\""), name.hasSuffix("\"") {
-            name = trimmed(name.dropFirst().dropLast())
+
+        var range = trimmed(bytes, 0..<bytes.count)
+        if let star = bytes[range].firstIndex(of: UInt8(ascii: "*")) {
+            range = trimmed(bytes, range.lowerBound..<star)
         }
-        return String(name)
+        if range.count >= 2, bytes[range.lowerBound] == UInt8(ascii: "\""), bytes[range.upperBound - 1] == UInt8(ascii: "\"") {
+            range = trimmed(bytes, range.lowerBound + 1..<range.upperBound - 1)
+        }
+        return String(decoding: bytes[range], as: UTF8.self)
     }
 
-    private static func trimmed(_ name: Substring) -> Substring {
-        var name = name
-        while let first = name.first, first == " " || first == "\t" || first == "\r" || first == "\n" {
-            name = name.dropFirst()
+    private static func trimmed(_ bytes: [UInt8], _ range: Range<Int>) -> Range<Int> {
+        func isSpace(_ byte: UInt8) -> Bool {
+            return byte == 0x20 || byte == 0x09 || byte == 0x0D || byte == 0x0A
         }
-        while let last = name.last, last == " " || last == "\t" || last == "\r" || last == "\n" {
-            name = name.dropLast()
+        var lower = range.lowerBound
+        var upper = range.upperBound
+        while lower < upper, isSpace(bytes[lower]) {
+            lower += 1
         }
-        return name
+        while upper > lower, isSpace(bytes[upper - 1]) {
+            upper -= 1
+        }
+        return lower..<upper
     }
 }
