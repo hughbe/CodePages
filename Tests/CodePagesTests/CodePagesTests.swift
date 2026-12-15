@@ -521,7 +521,8 @@ final class CodePagesTests: XCTestCase {
         XCTAssertEqual("é", CodePages.decodeLeniently([0xE9], charset: nil))
     }
 
-    /// Random bytes in every code page never crash, and lenient decoding always gives text.
+    /// Random bytes in every code page never crash, and lenient decoding always gives text, except in ISO-2022, whose
+    /// shift and escape bytes only switch character sets: input of nothing else is valid, and has no text.
     func testRandomBytes() {
         var generator = SystemRandomNumberGenerator()
         let codePages: [UInt32] = [437, 850, 852, 866, 874, 932, 936, 949, 950, 1200, 1201, 1250, 1251, 1252, 1253, 1254,
@@ -532,9 +533,20 @@ final class CodePagesTests: XCTestCase {
             let bytes = (0..<Int.random(in: 0...64, using: &generator)).map { _ in UInt8.random(in: 0...255, using: &generator) }
             for codePage in codePages {
                 _ = CodePages.decode(bytes, codePage: codePage)
-                XCTAssertFalse(CodePages.decodeLeniently(bytes, codePage: codePage).isEmpty && !bytes.isEmpty, "\(codePage)")
+                let text = CodePages.decodeLeniently(bytes, codePage: codePage)
+                if ![50220, 50221, 50222, 50225].contains(codePage) {
+                    XCTAssertFalse(text.isEmpty && !bytes.isEmpty, "\(codePage)")
+                }
             }
         }
+    }
+
+    /// ISO-2022-KR's shift bytes and its designation switch character sets and are no text of their own.
+    func testISO2022ShiftsAloneAreNoText() {
+        XCTAssertEqual("", CodePages.decode([0x0E], codePage: 50225))
+        XCTAssertEqual("", CodePages.decode([0x0E, 0x0F], codePage: 50225))
+        XCTAssertEqual("", CodePages.decode([0x1B, 0x24, 0x29, 0x43], codePage: 50225))
+        XCTAssertEqual("", CodePages.decodeLeniently([0x0E], codePage: 50225))
     }
 
     /// Every two-byte sequence agrees with the standard library's own UTF-8 check.
