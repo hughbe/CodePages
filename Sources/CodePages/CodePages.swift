@@ -32,6 +32,20 @@ public enum CodePages {
             Platform.isSupported(codePage: codePage)
     }
 
+    /// Whether ``decode(_:codePage:)`` can decode text in a Windows code page and the code page is a multibyte one, as
+    /// Windows' `MultiByteToWideChar` takes: every code page but UTF-16 (1200, 1201) and UTF-32 (12000, 12001).
+    ///
+    /// Text in a multibyte code page has no zero bytes except for NUL itself, so it is the kind of code page an 8-bit
+    /// string that ends at a zero byte can be in, such as a MAPI PtypString8 or RTF's `\ansicpg`.
+    public static func isMultiByte(codePage: UInt32) -> Bool {
+        switch codePage {
+        case 1200, 1201, 12000, 12001:
+            return false
+        default:
+            return isSupported(codePage: codePage)
+        }
+    }
+
     /// Decodes bytes in a MIME charset, such as `"iso-8859-2"` or `"Shift_JIS"`, ignoring case.
     ///
     /// As mail readers and browsers do, following the WHATWG Encoding Standard, `us-ascii` and `iso-8859-1` are read as

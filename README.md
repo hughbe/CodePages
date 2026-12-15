@@ -25,6 +25,7 @@ import CodePages
 CodePages.decode(bytes, codePage: 1250)            // String?, nil if the bytes aren't valid in the code page
 CodePages.decode(bytes, charset: "iso-8859-2")     // the same, by MIME charset name, ignoring case
 CodePages.isSupported(codePage: 932)
+CodePages.isMultiByte(codePage: 1200)              // false: UTF-16 can't be the code page of NUL-terminated 8-bit text
 CodePages.codePage(charset: "Shift_JIS")           // 932
 
 // Never fails: the code page or charset if it decodes the bytes, otherwise UTF-8 if they are valid UTF-8, otherwise
