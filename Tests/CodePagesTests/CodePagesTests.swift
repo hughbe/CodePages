@@ -558,6 +558,41 @@ final class CodePagesTests: XCTestCase {
         }
     }
 
+    /// Random text, mostly valid UTF-8 with damage, after ASCII of every length so that sequences cross the eight-byte
+    /// steps the validator takes.
+    func testUTF8ValidationOfRandomText() {
+        func isValid(_ bytes: [UInt8]) -> Bool {
+            var iterator = bytes.makeIterator()
+            var decoder = UTF8()
+            while true {
+                switch decoder.decode(&iterator) {
+                case .scalarValue: continue
+                case .emptyInput: return true
+                case .error: return false
+                }
+            }
+        }
+
+        var generator = SystemRandomNumberGenerator()
+        let samples = ["a", "é", "€", "😀", "\u{10FFFF}", "\u{FFFD}"].map { Array($0.utf8) }
+        for _ in 0..<20_000 {
+            var bytes = [UInt8](repeating: 0x41, count: Int.random(in: 0...17, using: &generator))
+            for _ in 0..<Int.random(in: 1...4, using: &generator) {
+                bytes += samples.randomElement(using: &generator)!
+            }
+            if Bool.random(using: &generator) {
+                bytes[Int.random(in: bytes.indices, using: &generator)] = UInt8.random(in: 0...0xFF, using: &generator)
+            }
+            if Int.random(in: 0..<4, using: &generator) == 0 {
+                bytes.removeLast()
+            }
+            XCTAssertEqual(isValid(bytes), CodePages.decode(bytes, codePage: 65001) != nil, "\(bytes)")
+            if isValid(bytes) {
+                XCTAssertEqual(String(decoding: bytes, as: UTF8.self), CodePages.decode(bytes, codePage: 65001))
+            }
+        }
+    }
+
     /// Decodes a slice and other collections, not only arrays.
     func testCollections() {
         let bytes: [UInt8] = [0x00, 0xF8, 0xEC, 0x00]
@@ -573,5 +608,32 @@ final class CodePagesTests: XCTestCase {
         for codePage: UInt32 in [1200, 1201, 12000, 12001, 0, 42, 1361] {
             XCTAssertFalse(CodePages.isMultiByte(codePage: codePage), "\(codePage)")
         }
+    }
+
+    /// ASCII text decodes as itself in every code page but UTF-7, UTF-16, UTF-32 and ISO-2022, and those still decode it
+    /// with their own rules.
+    func testASCIIText() {
+        let ascii = (0..<0x80).map { UInt8($0) }
+        let text = String(decoding: ascii, as: UTF8.self)
+        for codePage: UInt32 in [437, 874, 1250, 1251, 1252, 1256, 20127, 20866, 28591, 65001, 932, 936, 949, 950, 20932, 51932,
+                                 51936, 51949, 54936] {
+            XCTAssertEqual(text, CodePages.decode(ascii, codePage: codePage), "\(codePage)")
+            XCTAssertEqual(text, CodePages.decode(ascii[1...], codePage: codePage).map { "\0" + $0 }, "\(codePage)")
+        }
+        XCTAssertNil(CodePages.decode(ascii, codePage: 42))
+        XCTAssertEqual("\u{4100}", CodePages.decode([0x41, 0x00], codePage: 1201))
+        XCTAssertEqual("A", CodePages.decode([0x41, 0x00], codePage: 1200))
+        XCTAssertEqual("A\u{FFFD}", CodePages.decodeLeniently([0x00, 0x41, 0x42], codePage: 1201))
+        XCTAssertEqual("£1", CodePages.decode(Array("+AKM-1".utf8), codePage: 65000))
+        // ISO-2022-JP switches to JIS X 0208 with ESC $ B: 0x30 0x21 is 亜.
+        XCTAssertEqual("亜", CodePages.decode([0x1B, 0x24, 0x42, 0x30, 0x21, 0x1B, 0x28, 0x42], codePage: 50220))
+        XCTAssertEqual(65001, CodePages.codePage(charset: "UTF-8"))
+        XCTAssertEqual(65001, CodePages.codePage(charset: " Utf-8*en "))
+        XCTAssertEqual(65001, CodePages.codePage(charset: "\"utf-8\""))
+        XCTAssertEqual(1200, CodePages.codePage(charset: "UTF-16LE"))
+        // Names with characters outside ASCII match no charset.
+        XCTAssertNil(CodePages.codePage(charset: "UTF-8É"))
+        XCTAssertNil(CodePages.codePage(charset: "ütf-8"))
+        XCTAssertEqual("é", CodePages.decodeLeniently([0xC3, 0xA9], charset: "Ünknown"))
     }
 }

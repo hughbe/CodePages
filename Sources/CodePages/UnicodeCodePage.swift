@@ -5,13 +5,6 @@
 //  Created by Hugh Bellamy on 15/12/2026.
 //
 
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#elseif canImport(Musl)
-import Musl
-#endif
 
 /// The Unicode code pages, decoded here and by the standard library.
 internal enum UnicodeCodePage {
@@ -65,14 +58,9 @@ internal enum UnicodeCodePage {
             if repairing {
                 return String(decoding: bytes, as: UTF8.self)
             }
-            // String(validating:) needs Swift 6's standard library. String(decoding:) replaces each invalid sequence
-            // with U+FFFD, so its UTF-8 is the bytes themselves only if they are valid.
-            let string = String(decoding: bytes, as: UTF8.self)
-            var copy = string
-            let same = copy.withUTF8 { utf8 in
-                utf8.count == bytes.count && (bytes.isEmpty || memcmp(utf8.baseAddress!, bytes.baseAddress!, bytes.count) == 0)
-            }
-            return same ? string : nil
+            // Checked first, rather than decoded with repairs and compared, so that text that isn't UTF-8 costs no string.
+            // (String(validating:) needs Swift 6's standard library.)
+            return Self.isValidUTF8(bytes) ? String(decoding: bytes, as: UTF8.self) : nil
         case let .utf16(bigEndian):
             guard bytes.count % 2 == 0 || repairing else {
                 return nil
@@ -200,5 +188,56 @@ internal enum UnicodeCodePage {
                 scalars.append("\u{FFFD}")
             }
         }
+    }
+
+    /// Whether the bytes are well-formed UTF-8, as the Unicode Standard's table 3-7 defines it: no overlong forms,
+    /// surrogates, or values above U+10FFFF.
+    static func isValidUTF8(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        func isContinuation(_ index: Int) -> Bool {
+            return index < bytes.count && bytes[index] & 0xC0 == 0x80
+        }
+        func isIn(_ index: Int, _ range: ClosedRange<UInt8>) -> Bool {
+            return index < bytes.count && range.contains(bytes[index])
+        }
+
+        let raw = UnsafeRawBufferPointer(bytes)
+        var index = 0
+        while index < bytes.count {
+            // ASCII, eight bytes at a time.
+            if index + 8 <= bytes.count, raw.loadUnaligned(fromByteOffset: index, as: UInt64.self) & 0x8080_8080_8080_8080 == 0 {
+                index += 8
+                continue
+            }
+
+            let lead = bytes[index]
+            switch lead {
+            case 0x00...0x7F:
+                index += 1
+            case 0xC2...0xDF:
+                guard isContinuation(index + 1) else { return false }
+                index += 2
+            case 0xE0:
+                guard isIn(index + 1, 0xA0...0xBF), isContinuation(index + 2) else { return false }
+                index += 3
+            case 0xE1...0xEC, 0xEE...0xEF:
+                guard isContinuation(index + 1), isContinuation(index + 2) else { return false }
+                index += 3
+            case 0xED:
+                guard isIn(index + 1, 0x80...0x9F), isContinuation(index + 2) else { return false }
+                index += 3
+            case 0xF0:
+                guard isIn(index + 1, 0x90...0xBF), isContinuation(index + 2), isContinuation(index + 3) else { return false }
+                index += 4
+            case 0xF1...0xF3:
+                guard isContinuation(index + 1), isContinuation(index + 2), isContinuation(index + 3) else { return false }
+                index += 4
+            case 0xF4:
+                guard isIn(index + 1, 0x80...0x8F), isContinuation(index + 2), isContinuation(index + 3) else { return false }
+                index += 4
+            default:
+                return false
+            }
+        }
+        return true
     }
 }
