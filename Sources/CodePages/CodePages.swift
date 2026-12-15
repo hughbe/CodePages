@@ -14,7 +14,7 @@
 ///   from built-in tables, so they give the same text everywhere. The tables follow the WHATWG Encoding Standard, which
 ///   records what Windows does, so the bytes Windows-1252 and its relatives leave undefined decode as the C1 control
 ///   characters, as they do in Windows.
-/// - UTF-8, UTF-16 and UTF-32 are decoded by the standard library.
+/// - UTF-8, UTF-16 and UTF-32 are decoded by the standard library, and UTF-7 here.
 /// - Multi-byte code pages, such as Shift JIS (932), GBK (936), Korean (949), Big5 (950), EUC-JP, ISO-2022-JP,
 ///   ISO-2022-KR and GB18030, are decoded by Foundation on Apple platforms and by the C library's iconv on Linux, which
 ///   agree on them. Only code pages that every platform decodes are decoded at all.
@@ -60,17 +60,25 @@ public enum CodePages {
 
     /// Decodes bytes in a Windows code page, never failing: if there's no code page, it isn't one this can decode, or
     /// the bytes aren't valid in it, they are read as UTF-8 if they are valid UTF-8, and as Windows-1252 otherwise.
+    ///
+    /// The exceptions are UTF-7, UTF-16 and UTF-32, which no other code page reads sensibly: bytes not valid in them are
+    /// decoded in them anyway, with U+FFFD for each invalid sequence and for a final partial code unit.
     public static func decodeLeniently<Bytes: Collection>(_ bytes: Bytes, codePage: UInt32?) -> String where Bytes.Element == UInt8 {
         return withBuffer(bytes) { buffer in
-            codePage.flatMap { decode(buffer, codePage: $0) } ?? decodeUTF8OrWindows1252(buffer)
+            codePage.flatMap { decode(buffer, codePage: $0) } ??
+                repair(buffer, codePage.flatMap(UnicodeCodePage.init)) ?? decodeUTF8OrWindows1252(buffer)
         }
     }
 
     /// Decodes bytes in a MIME charset, never failing: if there's no charset, it isn't one this can decode, or the bytes
     /// aren't valid in it, they are read as UTF-8 if they are valid UTF-8, and as Windows-1252 otherwise.
+    ///
+    /// As in ``decodeLeniently(_:codePage:)``, text in UTF-7, UTF-16 or UTF-32 that isn't valid is decoded in it anyway,
+    /// with U+FFFD for what isn't valid.
     public static func decodeLeniently<Bytes: Collection>(_ bytes: Bytes, charset: String?) -> String where Bytes.Element == UInt8 {
         return withBuffer(bytes) { buffer in
-            charset.flatMap { decode(buffer, charset: $0) } ?? decodeUTF8OrWindows1252(buffer)
+            charset.flatMap { decode(buffer, charset: $0) } ??
+                repair(buffer, charset.flatMap { unicodeCodePage(charset: Charsets.normalize($0)) }) ?? decodeUTF8OrWindows1252(buffer)
         }
     }
 
@@ -112,6 +120,18 @@ public enum CodePages {
             return decode(bytes, codePage: codePage)
         }
         return UnicodeCodePage(unmarked: name)?.decode(bytes)
+    }
+
+    private static func unicodeCodePage(charset name: String) -> UnicodeCodePage? {
+        return Charsets.codePages[name].flatMap(UnicodeCodePage.init) ?? UnicodeCodePage(unmarked: name)
+    }
+
+    /// The bytes decoded in a UTF-7, UTF-16 or UTF-32 code page with U+FFFD for what isn't valid, or nil for others.
+    private static func repair(_ bytes: UnsafeBufferPointer<UInt8>, _ unicode: UnicodeCodePage?) -> String? {
+        guard let unicode = unicode, unicode.repairsWhenLenient else {
+            return nil
+        }
+        return unicode.decode(bytes, repairing: true)
     }
 
     private static func decodeUTF8OrWindows1252(_ bytes: UnsafeBufferPointer<UInt8>) -> String {

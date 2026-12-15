@@ -18,6 +18,7 @@ internal enum Charsets {
                 codePages[name] = codePage
             }
         }
+        add(65000, "utf-7", "unicode-1-1-utf-7", "csunicode11utf7")
         add(65001, "utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "x-unicode20utf8")
         add(1200, "utf-16le", "unicodefeff")
         add(1201, "utf-16be", "unicodefffe")
