@@ -34,35 +34,48 @@ internal struct SingleByte: Sendable {
     /// The text of `bytes`, or nil if one isn't defined in the code page.
     func decode(_ bytes: UnsafeBufferPointer<UInt8>) -> String? {
         // Each byte is at most three bytes of UTF-8.
-        let capacity = bytes.count * 3
-        var valid = true
-        let string = String(unsafeUninitializedCapacity: Swift.max(capacity, 1)) { output in
-            var length = 0
-            for byte in bytes {
-                if byte < 0x80 {
-                    output[length] = byte
-                    length += 1
-                    continue
-                }
-
-                let packed = utf8[Int(byte &- 0x80)]
-                switch packed >> 24 {
-                case 2:
-                    output[length] = UInt8(truncatingIfNeeded: packed >> 8)
-                    output[length + 1] = UInt8(truncatingIfNeeded: packed)
-                    length += 2
-                case 3:
-                    output[length] = UInt8(truncatingIfNeeded: packed >> 16)
-                    output[length + 1] = UInt8(truncatingIfNeeded: packed >> 8)
-                    output[length + 2] = UInt8(truncatingIfNeeded: packed)
-                    length += 3
-                default:
-                    valid = false
-                    return 0
-                }
+        let capacity = Swift.max(bytes.count * 3, 1)
+        if #available(macOS 11, iOS 14, tvOS 14, watchOS 7, *) {
+            var valid = true
+            let string = String(unsafeUninitializedCapacity: capacity) { output in
+                let length = encode(bytes, into: output)
+                valid = length != nil
+                return length ?? 0
             }
-            return length
+            return valid ? string : nil
         }
-        return valid ? string : nil
+
+        var output = [UInt8](repeating: 0, count: capacity)
+        let length = output.withUnsafeMutableBufferPointer { encode(bytes, into: $0) }
+        return length.map { String(decoding: output[..<$0], as: UTF8.self) }
+    }
+
+    /// Writes the UTF-8 of `bytes` to `output`, which has room for three bytes for each, and returns its length, or nil if a
+    /// byte isn't defined in the code page.
+    private func encode(_ bytes: UnsafeBufferPointer<UInt8>, into output: UnsafeMutableBufferPointer<UInt8>) -> Int? {
+        var length = 0
+        for byte in bytes {
+            if byte < 0x80 {
+                output[length] = byte
+                length += 1
+                continue
+            }
+
+            let packed = utf8[Int(byte &- 0x80)]
+            switch packed >> 24 {
+            case 2:
+                output[length] = UInt8(truncatingIfNeeded: packed >> 8)
+                output[length + 1] = UInt8(truncatingIfNeeded: packed)
+                length += 2
+            case 3:
+                output[length] = UInt8(truncatingIfNeeded: packed >> 16)
+                output[length + 1] = UInt8(truncatingIfNeeded: packed >> 8)
+                output[length + 2] = UInt8(truncatingIfNeeded: packed)
+                length += 3
+            default:
+                return nil
+            }
+        }
+        return length
     }
 }
