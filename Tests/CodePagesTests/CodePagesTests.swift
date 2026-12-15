@@ -565,4 +565,13 @@ final class CodePagesTests: XCTestCase {
         XCTAssertEqual("řě", CodePages.decode(bytes[1..<3], codePage: 1250))
         XCTAssertEqual("řě", CodePages.decode(bytes.dropFirst().dropLast(), codePage: 1250))
     }
+
+    func testIsMultiByte() {
+        for codePage: UInt32 in [1252, 1251, 437, 874, 932, 936, 949, 950, 20127, 20866, 28591, 50220, 54936, 65000, 65001] {
+            XCTAssertTrue(CodePages.isMultiByte(codePage: codePage), "\(codePage)")
+        }
+        for codePage: UInt32 in [1200, 1201, 12000, 12001, 0, 42, 1361] {
+            XCTAssertFalse(CodePages.isMultiByte(codePage: codePage), "\(codePage)")
+        }
+    }
 }
